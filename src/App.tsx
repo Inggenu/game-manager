@@ -1,103 +1,135 @@
 
-import { useEffect, useState } from 'react'
-import GameCard from './components/GameCard'
-import type { Game, GameStatus } from './types/game'
-import './App.css'
+import { useEffect, useState } from 'react'                  // Подключаем React-хуки: useState хранит состояние, useEffect запускает побочные действия.
+import { searchRawgGames } from './api/rawg'                 // Импорт функции, которая обращается к нашему Express backend для поиска игр RAWG.
+import type { RawgGame } from './types/rawg'                 // Тип ответа RAWG: используется только при проверке TypeScript, не попадает в JavaScript.
+import GameCard from './components/GameCard'                 // Подключаем отдельный компонент для отображения одной игровой карточки.
+import type { Game, GameStatus } from './types/game'         // Тип Game задаёт структуру игры; GameStatus ограничивает допустимые статусы.
+import './App.css'                                           // Подключаем стили, которые задают внешний вид страницы.
 
-function loadGames(): Game[] {
-  try {
-    const saved = localStorage.getItem('game-manager-games')
-    return saved ? JSON.parse(saved) as Game[] : []
-  } catch {
+function loadGames(): Game[] {                               // Загружаем игры из localStorage при первом создании состояния React.
+  try {                                                      // try защищает приложение от повреждённого JSON или недоступного localStorage.
+    const saved = localStorage.getItem('game-manager-games') // Читаем сохранённую JSON-строку по постоянному ключу.
+    return saved ? JSON.parse(saved) as Game[] : []          // Если сохранение есть, преобразуем JSON в массив; иначе используем пустой массив.
+  } catch {                                                  // При ошибке загрузки возвращаем пустую библиотеку, не ломая страницу.
     return []
   }
 }
 
-function App() {
-  const [games, setGames] = useState<Game[]>(loadGames)
-  const [showForm, setShowForm] = useState(false)
-  const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
-  const [platformFilter, setPlatformFilter] = useState('all')
-  const [sortBy, setSortBy] = useState('newest')
+function App() {                                             // Главный React-компонент: объединяет данные, обработчики и JSX интерфейса.
+  const [games, setGames] = useState<Game[]>(loadGames)      // Массив игр и функция его изменения; loadGames вызывается при инициализации состояния.
+  const [showForm, setShowForm] = useState(false)            // Указывает, открыто ли модальное окно добавления игры.
+  const [search, setSearch] = useState('')                   // Текст, введённый в строку поиска по собственной библиотеке.
+  const [statusFilter, setStatusFilter] = useState('all')    // Текущий фильтр статуса; all означает отсутствие ограничения.
+  const [platformFilter, setPlatformFilter] = useState('all')// Фильтр по платформе пользователя.
+  const [sortBy, setSortBy] = useState('newest')             // Порядок сортировки списка: новые, старые или алфавитный.
 
-  const [title, setTitle] = useState('')
-  const [platform, setPlatform] = useState('PC')
-  const [status, setStatus] = useState<GameStatus>('planned')
-  const [coverUrl, setCoverUrl] = useState('')
+  const [title, setTitle] = useState('')                     // Название игры в форме добавления; также служит поисковой строкой RAWG.
+  const [platform, setPlatform] = useState('PC')             // Выбранная платформа новой игры (изначально PC).
+  const [rawgResults, setRawgResults] = useState<RawgGame[]>([]) // Список игр, полученных из RAWG; пока не отображается в интерфейсе.
+  const [rawgLoading, setRawgLoading] = useState(false)      // true во время сетевого запроса RAWG, чтобы показать загрузку и отключить кнопку.
+  const [rawgError, setRawgError] = useState('')             // Текст последней ошибки поиска в RAWG.
+  const [status, setStatus] = useState<GameStatus>('planned')// Статус добавляемой игры; planned соответствует «Хочу пройти».
+  const [coverUrl, setCoverUrl] = useState('')               // URL изображения, вводимый вручную в форме.
 
-  useEffect(() => {
-    localStorage.setItem('game-manager-games', JSON.stringify(games))
-  }, [games])
+  useEffect(() => {                                          // useEffect запускается после изменения массива games.
+    localStorage.setItem('game-manager-games', JSON.stringify(games)) // Сериализуем игры в JSON и сохраняем в хранилище текущего браузера.
+  }, [games])                                                // Массив зависимостей [games] означает: повторить эффект, когда games изменится.
 
-  const totalGames = games.length
-  const playingGames = games.filter(game => game.status === 'playing').length
-  const completedGames = games.filter(game => game.status === 'completed').length
-  const plannedGames = games.filter(game => game.status === 'planned').length
+  const totalGames = games.length                            // Счётчик всех добавленных игр.
+  const playingGames = games.filter(game => game.status === 'playing').length     // Считаем игры со статусом «Прохожу».
+  const completedGames = games.filter(game => game.status === 'completed').length // Считаем игры со статусом «Пройдено».
+  const plannedGames = games.filter(game => game.status === 'planned').length     // Считаем игры, запланированные к прохождению.
 
-  const filteredGames = games
-  .filter(game =>
+  const filteredGames = games                                // Создаём список для отображения; исходный games остаётся неизменным.
+  .filter(game =>                                            // Первый фильтр выбирает игры, название которых содержит поисковый текст без учёта регистра.
     game.title.toLowerCase().includes(search.trim().toLowerCase())
   )
-  .filter(game =>
+  .filter(game =>                                            // Второй фильтр оставляет игры выбранного статуса либо все, если all.
     statusFilter === 'all' || game.status === statusFilter
   )
-  .filter(game =>
+  .filter(game =>                                            // Третий фильтр аналогично ограничивает платформу.
     platformFilter === 'all' || game.platform === platformFilter
   )
-  .sort((a, b) => {
-    if (sortBy === 'alphabetical') {
+  .sort((a, b) => {                                          // Сортируем уже отфильтрованный массив (он создан .filter, поэтому games не изменяется).
+    if (sortBy === 'alphabetical') {                         // Алфавитный порядок сортируем через localeCompare с русской локалью.
       return a.title.localeCompare(b.title, 'ru')
     }
 
-    if (sortBy === 'oldest') {
+    if (sortBy === 'oldest') {                               // Для режима oldest сравниваем ISO-даты по возрастанию.
       return a.addedAt.localeCompare(b.addedAt)
     }
 
-    return b.addedAt.localeCompare(a.addedAt)
+    return b.addedAt.localeCompare(a.addedAt)                // По умолчанию сортируем ISO-даты по убыванию: сначала новые.
   })
 
-  function addGame(event: React.SubmitEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function handleRawgSearch() {                        // Асинхронный обработчик нажатия «Найти в RAWG».
+    const query = title.trim()                               // Убираем лишние пробелы из названия перед отправкой запроса.
 
-    if (!title.trim()) return
-
-    const newGame: Game = {
-      id: crypto.randomUUID(),
-      title: title.trim(),
-      platform,
-      status,
-      coverUrl: coverUrl.trim(),
-      addedAt: new Date().toISOString(),
+    if (query.length < 2) {                                  // Не отправляем запросы короче двух символов.
+      setRawgResults([])                                     // Очищаем старые результаты слишком короткого запроса.
+      setRawgError('')                                       // Сбрасываем возможную предыдущую ошибку.
+      return                                                 // Выходим из функции раньше, не обращаясь к серверу.
     }
 
-    setGames(current => [newGame, ...current])
+    setRawgLoading(true)                                     // Сообщаем React, что началась загрузка.
+    setRawgError('')                                         // Удаляем текст старой ошибки перед новым запросом.
 
-    setTitle('')
-    setPlatform('PC')
-    setStatus('planned')
-    setCoverUrl('')
-    setShowForm(false)
+    try {                                                    // В try выполняем запрос, который может завершиться ошибкой.
+      const game = await searchRawgGames(query)              // Ждём массив результатов из функции searchRawgGames.
+      setRawgResults(game)                                   // Записываем массив в состояние; его показ в форме будет следующим этапом разработки.
+    } catch (error) {                                        // catch перехватывает ошибку запроса.
+      setRawgResults([])                                     // При ошибке очищаем результаты, чтобы не показывать устаревшие данные.
+      setRawgError(                                          // Сохраняем сообщение ошибки в состоянии.
+        error instanceof Error                               // Проверяем, действительно ли error является объектом Error.
+          ? error.message                                    // Для Error используем его message.
+          :'Неизвестная ошибка поиска'                       // Для неизвестного типа ошибки подставляем понятный текст.
+      )
+    } finally {                                              // finally выполняется после успеха и после ошибки.
+      setRawgLoading(false)                                  // Обязательно снимаем признак загрузки.
+    }
   }
 
-  function changeGameStatus(id: string, newStatus: GameStatus) {
-    setGames(current =>
-      current.map(game =>
-        game.id === id ? { ...game, status: newStatus } : game
+  function addGame(event: React.SubmitEvent<HTMLFormElement>) { // Обработчик отправки формы «Добавить игру».
+    event.preventDefault()                                      // Предотвращаем обычную отправку формы и перезагрузку страницы браузером.
+
+    if (!title.trim()) return                                   // Не добавляем игру с пустым названием.
+
+    const newGame: Game = {                                     // Создаём объект игры по интерфейсу Game.
+      id: crypto.randomUUID(),                                  // Генерируем уникальный локальный идентификатор карточки.
+      title: title.trim(),                                      // Сохраняем название без пробелов по краям.
+      platform,                                                 // Берём платформу из состояния формы.
+      status,                                                   // Берём статус из состояния формы.
+      coverUrl: coverUrl.trim(),                                // Сохраняем ссылку на обложку без внешних пробелов.
+      addedAt: new Date().toISOString(),                        // Фиксируем время добавления в ISO-формате для последующей сортировки.
+    }
+
+    setGames(current => [newGame, ...current])                  // Добавляем новую игру в начало массива, не изменяя старый массив напрямую.
+
+    setTitle('')                                                // После сохранения очищаем название в форме.
+    setPlatform('PC')                                           // Возвращаем платформу по умолчанию.
+    setStatus('planned')                                        // Возвращаем статус «Хочу пройти» по умолчанию.
+    setCoverUrl('')                                             // Очищаем ручную ссылку на обложку.
+    setShowForm(false)                                          // Закрываем окно добавления игры.
+  }
+
+  function changeGameStatus(id: string, newStatus: GameStatus) {// Функция принимает ID карточки и новый статус.
+    setGames(current =>                                         // Обновляем массив через функциональную форму setGames.
+      current.map(game =>                                       // map проходит по всем играм и возвращает новый массив.
+        game.id === id ? { ...game, status: newStatus } : game  // У нужной игры заменяем статус, у остальных сохраняем исходный объект.
       )
     )
   }
 
-  function deleteGame(id: string) {
-    setGames(current => current.filter(game => game.id !== id))
+  function deleteGame(id: string) {                             // Удаляем игру по её ID.
+    setGames(current => current.filter(game => game.id !== id)) // filter создаёт массив без удаляемой игры; эффект затем сохраняет его в localStorage.
   }
 
-  return (
-    <div className="app">
+  return (                                                      // Возвращаем JSX — описание элементов, которые React покажет на странице.
+    <div className="app">                                       
       <aside className="sidebar">
         <div className="logo">GAME<span>MANAGER</span></div>
 
-        <nav className="navigation">
+        <nav className="navigation">                            
           <a href="#home" className="active">Главная</a>
           <a href="#library">Моя библиотека</a>
           <a href="#wishlist">Хочу пройти</a>
@@ -253,6 +285,47 @@ function App() {
                   placeholder="Например, Cyberpunk 2077"
                 />
               </label>
+
+              <button
+              type='button'
+              className="rawg-search-button"
+              onClick={handleRawgSearch}
+              disabled={rawgLoading || title.trim().length < 2}
+              >
+                {rawgLoading ? 'Поиск...' : 'Найти в RAWG'}
+              </button>
+
+              {rawgError && (
+                <p className="rawg-error">{rawgError}</p>
+              )}
+
+              {rawgResults.length > 0 && (
+                <div className="rawg-results">
+                  <h3>Найденные игры</h3>
+
+                  {rawgResults.map(game => (
+                    <button
+                      key={game.id}
+                      type="button"
+                      className="rawg-result"
+                      onClick={() => {
+                        setTitle(game.title)
+                        setCoverUrl(game.coverUrl ?? '')
+                        setRawgResults([])
+                      }}
+                    >
+                      {game.coverUrl && (
+                        <img
+                          src={game.coverUrl}
+                          alt={`Обложка ${game.title}`}
+                        />
+                      )}
+
+                      <span>{game.title}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <label>
                 Платформа
