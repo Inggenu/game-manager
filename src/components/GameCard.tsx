@@ -46,6 +46,8 @@ function GameCard({
 
       {/* Текстовая часть карточки с названием, платформой и действиями. */}
       <div className="game-info">
+        <h3>{game.title}</h3>
+        <p>{game.platform}</p>
         {/* Дополнительная информация об игре из каталога RAWG */}
         <div className="game-details">
 
@@ -75,10 +77,54 @@ function GameCard({
           )}
 
         </div>
-        {/* Название выводится из свойства game.title. */}
-        <h3>{game.title}</h3>
-        {/* Показываем платформу. */}
-        <p>{game.platform}</p>
+
+        {/* Отображаем время, проведённое пользователем в игре */}
+        {game.playtime !== undefined && (
+          <div className="game-playtime">
+            <span className="playtime-icon">◷</span>
+
+            <span>
+              {game.playtime} ч в игре
+            </span>
+          </div>
+        )}
+
+        {/* Показываем индикатор, если пользователь оставил заметку */}
+        {game.notes && game.notes.trim().length > 0 && (
+          <div className="game-notes-indicator">
+            <span>▤</span>
+            <span>Есть заметка</span>
+          </div>
+        )}
+
+        {/* Личная оценка игры от 1 до 5 звёзд */}
+        {game.userRating !== undefined && (
+          <div className="user-rating">
+            <span className="user-rating-label">
+              Моя оценка:
+            </span>
+
+            <div className="user-rating-stars">
+              {}
+              {[1, 2, 3, 4, 5].map(star => (
+                <span
+                  key={star} //
+                  className={
+                    star <= game.userRating!
+                      ? 'star-filled' //
+                      : 'star-empty' //
+                  }
+                >
+                  ★
+                </span>
+              ))}
+
+              <span className="user-rating-value">
+                {game.userRating}/5
+              </span>
+            </div>
+          </div>
+          )}
 
         {/* select — управляемое поле: его значение берётся из game.status. */}
         <select

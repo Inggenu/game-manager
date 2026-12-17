@@ -38,9 +38,15 @@ function EditGameModal({
 
     const hours = Number(playtime) // Преобразуем строку в число
 
-    // Запрещаем отрицательное и некорректное игровое время.
-    if (!Number.isFinite(hours) || hours < 0) {
-      return
+    // Проверяем допустимость введённого игрового времени.
+    if (
+    playtime.trim() === '' ||    // Поле не должно быть пустым
+    !Number.isFinite(hours) ||  // Значение должно быть конечным числом
+    hours < 0 ||                // Отрицательное время запрещено
+    hours > 100000 ||           // Ограничиваем максимальное значение
+    !Number.isInteger(hours * 2) // Допускаем только шаг в полчаса
+    ) {
+    return // Прекращаем сохранение при ошибке
     }
 
     // Передаём идентификатор игры и новые значения.
@@ -85,34 +91,68 @@ function EditGameModal({
         {/* Форма для редактирования пользовательских данных */}
         <form className="game-form" onSubmit={handleSubmit}>
 
-          <label>
-            Моя оценка
+          {/* Управление личной оценкой игры */}
+            <div className="rating-field">
 
-            <select
-              value={rating}
-              onChange={event => setRating(Number(event.target.value))}
+            <span className="rating-label">
+                Моя оценка
+            </span>
+
+            {/* Создаём пять интерактивных звёзд */}
+            <div className="rating-stars" role="group" aria-label="Оценка игры">
+
+                {[1, 2, 3, 4, 5].map(star => (
+                <button
+                    key={star} // Уникальный идентификатор звезды
+                    type="button" // Не отправляем форму при нажатии
+                    className={
+                    star <= rating
+                        ? 'rating-star active' // Выбранная звезда
+                        : 'rating-star' // Неактивная звезда
+                    }
+                    onClick={() => setRating(star)} // Сохраняем выбранную оценку
+                    aria-label={`Поставить ${star} из 5`}
+                    aria-pressed={star === rating} // Отмечаем текущее значение
+                >
+                    ★
+                </button>
+                ))}
+
+                {/* Числовое отображение оценки */}
+                <span className="rating-number">
+                {rating === 0 ? 'Без оценки' : `${rating}/5`}
+                </span>
+            </div>
+
+            {/* Позволяем убрать личную оценку */}
+            <button
+                type="button"
+                className="rating-reset"
+                onClick={() => setRating(0)} // Сбрасываем оценку
             >
-              <option value={0}>Без оценки</option>
-              <option value={1}>1 / 5</option>
-              <option value={2}>2 / 5</option>
-              <option value={3}>3 / 5</option>
-              <option value={4}>4 / 5</option>
-              <option value={5}>5 / 5</option>
-            </select>
-          </label>
+                Сбросить оценку
+            </button>
+            </div>
 
-          <label>
-            Игровое время (в часах)
+          {/* Поле ввода проведённого в игре времени */}
+            <label className="playtime-field">
+
+            Наигранное время (часы)
 
             <input
-              type="number" // Разрешаем ввод чисел
-              min="0" // Минимум — ноль
-              step="0.5" // Шаг увеличения — половина часа
-              required
-              value={playtime}
-              onChange={event => setPlaytime(event.target.value)}
+                type="number" // Ввод чисел
+                min="0" // Запрещаем отрицательные значения
+                max="100000" // Ограничиваем максимальное время
+                step="0.5" // Разрешаем половину часа
+                required // Поле должно быть заполнено
+                value={playtime} // Берём данные из состояния React
+                onChange={event => setPlaytime(event.target.value)} // Обновляем значение
             />
-          </label>
+
+            <small>
+                Например: 12.5 означает 12 часов 30 минут.
+            </small>
+            </label>
 
           <label>
             Личные заметки
@@ -124,6 +164,10 @@ function EditGameModal({
               onChange={event => setNotes(event.target.value)}
               placeholder="Что тебе понравилось в игре?"
             />
+            {/* Показываем, сколько символов уже введено */}
+            <span className="notes-counter">
+            {notes.length} / 1000
+            </span>
           </label>
 
           {/* Кнопки отмены и сохранения */}
