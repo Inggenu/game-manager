@@ -1,0 +1,17 @@
+.steam-backdrop { position:fixed; inset:0; z-index:2000; display:grid; place-items:center; background:#000b; padding:16px; }
+.steam-panel { width:min(660px,100%); max-height:92vh; overflow:auto; background:#171d2d; border:1px solid #394259; border-radius:16px; padding:24px; color:#f4f4f6; display:grid; gap:14px; }
+.steam-head { display:flex; align-items:center; justify-content:space-between; }
+.steam-head h2 { margin:0; }
+.steam-head button { background:transparent; color:inherit; border:0; font-size:26px; cursor:pointer; }
+.steam-panel input[type=search] { width:100%; min-height:42px; border:1px solid #394259; border-radius:8px; background:#101624; color:#f8fafc; padding:10px; }
+.steam-primary { padding:12px 16px; border:0; border-radius:8px; color:white; background:#7045e8; cursor:pointer; }
+.steam-primary:disabled { opacity:.5; cursor:not-allowed; }
+.steam-warning,.steam-error { color:#ffb0b0; }
+.steam-select-all { display:flex; justify-content:space-between; gap:12px; align-items:center; }
+.steam-select-all button { background:transparent; border:0; color:#c4aaff; cursor:pointer; }
+.steam-list { display:grid; gap:6px; max-height:310px; overflow:auto; }
+.steam-item { display:flex; align-items:center; gap:10px; padding:8px; border:1px solid #31394e; border-radius:8px; }
+.steam-item img { width:68px; height:32px; object-fit:cover; background:#2b2949; border-radius:4px; }
+.steam-item span { flex:1; min-width:0; }
+.steam-item small { color:#9ca9be; }
+.steam-item:has(input:disabled) { opacity:.5; }

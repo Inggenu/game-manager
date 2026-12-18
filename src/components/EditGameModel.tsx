@@ -193,4 +193,4 @@ function EditGameModal({
   )
 }
 
-export default EditGameModal // Разрешаем импорт компонента в App.tsx
+export default EditGameModal // Экспортируем компонент для использования в App.tsx

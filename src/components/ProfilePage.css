@@ -1,0 +1,8 @@
+.gm-profile { display:grid; gap:16px; max-width:760px; }
+.gm-profile-form,.gm-profile-actions { display:grid; gap:12px; }
+.gm-profile-form label { display:grid; gap:7px; color:#ccd4e3; }
+.gm-profile-form input,.gm-profile-form textarea { width:100%; padding:11px; border:1px solid #394259; background:#101624; color:white; border-radius:8px; font:inherit; }
+.gm-profile small { color:#96a4b9; }
+.gm-secondary { background:#283044; color:#e4e6f4; }
+.gm-json-upload { cursor:pointer; padding:12px; border:1px dashed #7c66c5; border-radius:8px; }
+.gm-json-upload input { margin-top:8px; }

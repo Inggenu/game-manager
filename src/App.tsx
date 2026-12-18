@@ -1,10 +1,16 @@
 
 // Подключаем React-хуки: useState хранит состояние, useEffect запускает побочные действия.
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
+import type { FormEvent } from 'react' // Тип события отправки формы
 import { searchRawgGames } from './api/rawg'  // Импорт функции, которая обращается к нашему Express backend для поиска игр RAWG.
 import type { RawgGame } from './types/rawg'  // Тип ответа RAWG: используется только при проверке TypeScript, не попадает в JavaScript.
+import AuthModal from './components/AuthModal' // Окно входа и регистрации
+import type { AuthUser } from './components/AuthModal' // Данные пользователя
+import SteamImportModal from './components/SteamImportModal' // Окно Steam-импорта
+import ProfilePage from './components/ProfilePage' // Страница профиля
+import StatisticsPage from './components/StatisticsPage' // Отдельная страница расширенной статистики
 import GameCard from './components/GameCard'  // Подключаем отдельный компонент для отображения одной игровой карточки.
-import EditGameModal from './components/EditGameModel' // Окно редактирования игры
+import EditGameModal from './components/EditGameModel' // В твоём проекте файл называется EditGameModel.tsx
 import type { Game, GameStatus } from './types/game'  // Тип Game задаёт структуру игры; GameStatus ограничивает допустимые статусы.
 import './App.css'  // Подключаем стили, которые задают внешний вид страницы.
 
@@ -20,9 +26,11 @@ function loadGames(): Game[] {
   }
 }
 
+type Page = 'home' | 'library' | 'wishlist' | 'statistics' | 'profile' // Доступные страницы
+
 // Главный React-компонент: объединяет данные, обработчики и JSX интерфейса.
 function App() {
-  const [games, setGames] = useState<Game[]>(loadGames)  // Массив игр и функция его изменения; loadGames вызывается при инициализации состояния.
+  const [games, setGames] = useState<Game[]>([])  // Массив игр и функция его изменения; loadGames вызывается при инициализации состояния.
   const [showForm, setShowForm] = useState(false)  // Указывает, открыто ли модальное окно добавления игры.
   const [editingGame, setEditingGame] = useState<Game | null>(null) // Игра открытая для редактироования
   const [search, setSearch] = useState('')  // Текст, введённый в строку поиска по собственной библиотеке.
@@ -38,48 +46,146 @@ function App() {
   const [status, setStatus] = useState<GameStatus>('planned')  // Статус добавляемой игры; planned соответствует «Хочу пройти».
   const [coverUrl, setCoverUrl] = useState('')  // URL обложки, введённый вручную либо выбранный из каталога RAWG.
   const [selectedRawgGame, setSelectedRawgGame] = useState<RawgGame | null>(null) // Выбранная игра из RAWG или null, если игра не выбрана
+  const [activePage, setActivePage] = useState<Page>(() => {
+    const savedPage = sessionStorage.getItem('game-manager-active-page') // Читаем последнюю открытую страницу
 
-  // useEffect запускается после изменения массива games.
+    const allowedPages: Page[] = [
+      'home',
+      'library',
+      'wishlist',
+      'statistics',
+      'profile',
+    ] // Список разрешённых страниц
+
+    return allowedPages.includes(savedPage as Page)
+      ? savedPage as Page // Восстанавливаем сохранённую страницу
+      : 'home' // Если сохранения нет, открываем главную
+  })
   useEffect(() => {
-    // Сериализуем игры в JSON и сохраняем в хранилище текущего браузера.
-    localStorage.setItem('game-manager-games', JSON.stringify(games))
-  // Массив зависимостей [games] означает: повторить эффект, когда games изменится.
-  }, [games])
+  sessionStorage.setItem('game-manager-active-page', activePage) // Запоминаем текущий раздел
+  }, [activePage]) // Запускаем эффект при смене страницы
+  const [showAuth, setShowAuth] = useState(false) // Открыто ли окно авторизации
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null) // Пользователь, подтверждённый сервером
+  const [sessionChecked, setSessionChecked] = useState(false) // Дождались ответа /auth/me
+  const [libraryReady, setLibraryReady] = useState(false) // Игры загружены из PostgreSQL
+  const [libraryError, setLibraryError] = useState('') // Ошибки сохранения данных
+  const [showSteamImport, setShowSteamImport] = useState(false) // Окно Steam
+  const [steamId, setSteamId] = useState('') // SteamID64 из профиля
+  const saveQueue = useRef(Promise.resolve()) // Сохраняем изменения последовательно
+  const activeUserRef = useRef<string | null>(null) // Защита от сохранения игр не того аккаунта
+  const authUserId = authUser?.id ?? null // Стабильный идентификатор для зависимостей эффектов
+  // Обновляем ref после рендера, а не во время него (react-hooks/refs).
+  useEffect(() => {
+    activeUserRef.current = authUserId // Текущий аккаунт для проверки очереди сохранения
+  }, [authUserId])
+
+  // При старте восстанавливаем сессию. Старые игры в localStorage НЕ удаляем.
+  useEffect(() => {
+    let mounted = true
+    fetch('http://127.0.0.1:3001/api/auth/me', { credentials: 'include' })
+      .then(async response => response.ok ? response.json() as Promise<{ user: AuthUser }> : null)
+      .then(result => { if (mounted && result?.user) setAuthUser(result.user) })
+      .catch(() => { if (mounted) setLibraryError('Сервер авторизации недоступен.') })
+      .finally(() => { if (mounted) setSessionChecked(true) })
+    return () => { mounted = false }
+  }, [])
+
+  // После входа запрашиваем только библиотеку текущего аккаунта.
+  useEffect(() => {
+    if (!sessionChecked) return
+    // У гостя игр на сервере нет; они уже сбрасываются в handleLogout.
+    if (!authUserId) return
+    let alive = true
+    // Не вызываем setState синхронно внутри эффекта.
+    // Перед началом входа libraryReady сбрасывается в onAuthenticated.
+    fetch('http://127.0.0.1:3001/api/library', { credentials: 'include' })
+      .then(async response => {
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error ?? 'Не удалось получить библиотеку.')
+        return data as { games: Game[] }
+      })
+      .then(data => { if (alive) { setGames(data.games); setLibraryReady(true) } })
+      .catch(reason => { if (alive) setLibraryError(reason instanceof Error ? reason.message : 'Ошибка загрузки игр.') })
+    fetch('http://127.0.0.1:3001/api/profile', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => { if (alive && data) setSteamId(data.steamId ?? '') })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [authUserId, sessionChecked])
+
+  // При изменении игр сохраняем их в PostgreSQL. JSON-копия остаётся на компьютере как резерв.
+  useEffect(() => {
+    if (!authUserId || !libraryReady) return
+    const userId = authUserId
+    localStorage.setItem(`game-manager-backup-${userId}`, JSON.stringify(games)) // Резерв именно аккаунта
+    const timer = window.setTimeout(() => {
+      const snapshot = games
+      saveQueue.current = saveQueue.current.catch(() => {}).then(async () => {
+        if (activeUserRef.current !== userId) return // За время ожидания пользователь мог выйти
+        const response = await fetch('http://127.0.0.1:3001/api/library', {
+          method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ games: snapshot }), // Обновляем библиотеку текущего пользователя
+        })
+        if (!response.ok) throw new Error('Не удалось сохранить игры в PostgreSQL. Резервная копия осталась в браузере.')
+      }).then(() => setLibraryError(''), error => setLibraryError(error.message))
+    }, 350) // Объединяем быстрые последовательные изменения
+    return () => window.clearTimeout(timer)
+  }, [games, authUserId, libraryReady])
+
+  // Выход через backend, затем очищаем отображение чужой библиотеки.
+  async function handleLogout() {
+    try {
+      const response = await fetch('http://127.0.0.1:3001/api/auth/logout', { method: 'POST', credentials: 'include' })
+      if (!response.ok) throw new Error('Не удалось завершить сессию.')
+      setLibraryReady(false)
+      setGames([])
+      setSteamId('')
+      setAuthUser(null)
+      setActivePage('home')
+    } catch { window.alert('Сервер авторизации недоступен. Попробуй позже.') }
+  }
+
+  // Перенос старых игр из localStorage выполняем только по нажатию пользователя.
+  async function migrateLegacyGames() {
+    try {
+      const legacy = loadGames()
+      if (!legacy.length) { window.alert('В localStorage текущего адреса нет старых игр. На localhost и 127.0.0.1 данные хранятся отдельно.'); return }
+      if (!window.confirm(`Перенести ${legacy.length} старых игр в текущий аккаунт?`)) return
+      const ids = new Set(games.map(game => game.id))
+      const titles = new Set(games.map(game => `${game.platform}:${game.title.toLowerCase().trim()}`))
+      const added = legacy.filter(game => !ids.has(game.id) && !titles.has(`${game.platform}:${game.title.toLowerCase().trim()}`))
+      setGames(current => [...added, ...current])
+      window.alert(`Добавлено ${added.length} игр. Старые данные не удалены.`)
+    } catch { window.alert('Некорректный формат старых игр в браузере.') }
+  }
 
   const totalGames = games.length  // Счётчик всех добавленных игр.
   const playingGames = games.filter(game => game.status === 'playing').length  // Считаем игры со статусом «Прохожу».
   const completedGames = games.filter(game => game.status === 'completed').length  // Считаем игры со статусом «Пройдено».
   const plannedGames = games.filter(game => game.status === 'planned').length  // Считаем игры, запланированные к прохождению.
 
-  // Создаём список для отображения; исходный games остаётся неизменным.
+  // Отбираем игры по названию, статусу и платформе, затем сортируем.
   const filteredGames = games
-  // Первый фильтр выбирает игры, название которых содержит поисковый текст без учёта регистра.
-  .filter(game =>
-    game.title.toLowerCase().includes(search.trim().toLowerCase())
-  )
-  // Второй фильтр оставляет игры выбранного статуса либо все, если all.
-  .filter(game =>
-    statusFilter === 'all' || game.status === statusFilter
-  )
-  // Третий фильтр аналогично ограничивает платформу.
-  .filter(game =>
-    platformFilter === 'all' || game.platform === platformFilter
-  )
-  // Сортируем уже отфильтрованный массив (он создан .filter, поэтому games не изменяется).
-  .sort((a, b) => {
-    // Алфавитный порядок сортируем через localeCompare с русской локалью.
-    if (sortBy === 'alphabetical') {
-      return a.title.localeCompare(b.title, 'ru')
-    }
+    .filter(game => game.title.toLowerCase().includes(search.trim().toLowerCase())) // Поиск без учёта регистра
+    .filter(game => activePage === 'wishlist' || statusFilter === 'all' || game.status === statusFilter) // На wishlist отдельный статусный фильтр не нужен
+    .filter(game => platformFilter === 'all' || game.platform === platformFilter) // Фильтр платформы
+    .sort((a, b) => {
+      if (sortBy === 'alphabetical') return a.title.localeCompare(b.title, 'ru') // Сортировка по названию
+      if (sortBy === 'oldest') return a.addedAt.localeCompare(b.addedAt) // Сначала старые игры
+      return b.addedAt.localeCompare(a.addedAt) // Сначала новые игры
+    })
 
-    // Для режима oldest сравниваем ISO-даты по возрастанию.
-    if (sortBy === 'oldest') {
-      return a.addedAt.localeCompare(b.addedAt)
-    }
+  const visibleGames = activePage === 'wishlist'
+    ? filteredGames.filter(game => game.status === 'planned') // Только запланированные игры
+    : filteredGames // Все игры с учётом обычных фильтров
 
-    // По умолчанию сортируем ISO-даты по убыванию: сначала новые.
-    return b.addedAt.localeCompare(a.addedAt)
-  })
+  const pageTitles: Record<Page, string> = {
+    home: 'Главная',               // Начальный экран
+    library: 'Моя библиотека',     // Каталог всех игр
+    wishlist: 'Хочу пройти',       // Запланированные игры
+    statistics: 'Статистика',      // Показатели библиотеки
+    profile: 'Мой профиль',        // Аккаунт пользователя
+  }
 
   // Асинхронный обработчик нажатия «Найти в RAWG».
   async function handleRawgSearch() {
@@ -119,10 +225,8 @@ function App() {
   }
 
   // Обработчик отправки формы «Добавить игру».
-  function addGame(event: React.SubmitEvent<HTMLFormElement>) {
+  function addGame(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()  // Предотвращаем обычную отправку формы и перезагрузку страницы браузером.
-    setSelectedRawgGame(null) // Сбрасываем выбранную игру после сохранения
-    setRawgResults([]) // Очищаем результат поиска
 
     // Не добавляем игру с пустым названием.
     if (!title.trim()) return
@@ -147,6 +251,8 @@ function App() {
     setPlatform('PC')  // Возвращаем платформу по умолчанию.
     setStatus('planned')  // Возвращаем статус «Хочу пройти» по умолчанию.
     setCoverUrl('')  // Очищаем ручную ссылку на обложку.
+    setSelectedRawgGame(null) // Сбрасываем данные RAWG после сохранения игры
+    setRawgResults([]) // Убираем результаты поиска RAWG
     setShowForm(false)  // Закрываем окно добавления игры.
   }
 
@@ -183,6 +289,22 @@ function App() {
     setGames(current => current.filter(game => game.id !== id))
   }
 
+  // Объединяем игры из экспортированного JSON без удаления существующей библиотеки.
+  function importLegacyJson(items: Game[]) {
+    if (!authUser || !libraryReady) return
+    if (!window.confirm(`Добавить игры из файла (${items.length}) в текущий аккаунт?`)) return
+    const ids = new Set(games.map(game => game.id))
+    const names = new Set(games.map(game => `${game.platform}:${game.title.toLowerCase().trim()}`))
+    const added = items.filter(game => !ids.has(game.id) && !names.has(`${game.platform}:${game.title.toLowerCase().trim()}`))
+    setGames(current => [...added, ...current])
+    window.alert(`Добавлено: ${added.length}. Пропущено: ${items.length - added.length}.`)
+  }
+
+  // Не показываем устаревшие игры, пока неизвестно, чья сессия открыта.
+  if (!sessionChecked || (authUser && !libraryReady)) {
+    return <div className="app"><main className="main"><h2>Загружаем твою библиотеку...</h2>{libraryError && <p role="alert">{libraryError}</p>}</main></div>
+  }
+
   // Возвращаем JSX — описание элементов, которые React покажет на странице.
   return (
     <div className="app">
@@ -192,17 +314,47 @@ function App() {
         <div className="logo">GAME<span>MANAGER</span></div>
 
         {/* Список ссылок для перехода к разделам страницы. */}
-        <nav className="navigation">
-          {/* Ссылка на начало страницы; class active пока задан статически. */}
-          <a href="#home" className="active">Главная</a>
-          {/* Якорь прокрутки к разделу библиотеки. */}
-          <a href="#library">Моя библиотека</a>
-          {/* Ссылка на #wishlist; отдельный раздел с таким id пока не создан. */}
-          <a href="#wishlist">Хочу пройти</a>
-          {/* Ссылка на блок статистики. */}
-          <a href="#statistics">Статистика</a>
-          {/* Ссылка на #import; отдельного блока импорта пока нет. */}
-          <a href="#import">Импорт игр</a>
+        <nav className="navigation" aria-label="Основная навигация">
+          {/* Главная страница */}
+          <button
+            type="button"
+            className={activePage === 'home' ? 'active' : ''}
+            onClick={() => setActivePage('home')}
+          >
+            Главная
+          </button>
+
+          {/* Полная библиотека игр */}
+          <button
+            type="button"
+            className={activePage === 'library' ? 'active' : ''}
+            onClick={() => setActivePage('library')}
+          >
+            Моя библиотека
+          </button>
+
+          {/* Список игр, которые планируем пройти */}
+          <button
+            type="button"
+            className={activePage === 'wishlist' ? 'active' : ''}
+            onClick={() => setActivePage('wishlist')}
+          >
+            Хочу пройти
+          </button>
+
+          {/* Статистика игровой библиотеки */}
+          <button
+            type="button"
+            className={activePage === 'statistics' ? 'active' : ''}
+            onClick={() => setActivePage('statistics')}
+          >
+            Статистика
+          </button>
+
+          {/* Страница пользовательского профиля */}
+          <button type="button" className={activePage === 'profile' ? 'active' : ''} onClick={() => setActivePage('profile')}>
+            Мой профиль
+          </button>
         </nav>
 
         {/* Текст внизу боковой панели. */}
@@ -217,16 +369,19 @@ function App() {
         {/* Шапка с названием страницы и кнопкой профиля. */}
         <header className="header">
           <div>
-            <h1>Моя игровая библиотека</h1>
+            <h1>{pageTitles[activePage]}</h1>
             <p>Отслеживай игры, сохраняй прогресс и открывай новое.</p>
           </div>
-          {/* Кнопка профиля пока визуальная: обработчик нажатия не добавлен. */}
-          <button className="profile-button" type="button">
-            Мой профиль
+          {/* Гость видит кнопку входа; пользователь — переход в профиль. */}
+          <button className="profile-button" type="button" onClick={() => authUser ? setActivePage('profile') : setShowAuth(true)}>
+            {authUser ? authUser.username : 'Войти / Регистрация'}
           </button>
         </header>
+        {libraryError && <p role="alert" style={{ color: '#ffa6a6', padding: '8px 0' }}>{libraryError}</p>}
 
+        {/* Отображаем статистику на главной и на странице статистики */}
         {/* Блок с автоматическими счётчиками игр. */}
+        {activePage === 'home' && (
         <section className="stats" id="statistics">
           {/* Карточка общего числа игр. */}
           <div className="stat-card">
@@ -249,19 +404,31 @@ function App() {
             <strong>{plannedGames}</strong>
           </div>
         </section>
+        )}
 
+        {/* Подробная статистика доступна в собственном разделе */}
+        {activePage === 'statistics' && <StatisticsPage games={games} />}
+
+        {/* Профиль отображает реальные данные пользователя или гостевой экран. */}
+        {activePage === 'profile' && <ProfilePage key={authUser?.id ?? 'guest'} user={authUser} onOpenAuth={() => setShowAuth(true)} onLogout={handleLogout} gameCount={games.length} onUserUpdated={(user, id) => { setAuthUser(user); setSteamId(id) }} onImport={() => setShowSteamImport(true)} onMigrate={migrateLegacyGames} onImportJson={importLegacyJson} />}
+
+        {/* Отображаем библиотеку и список желаемого */}
         {/* Основная секция личной библиотеки. */}
+        {(activePage === 'library' || activePage === 'wishlist') && (
         <section className="library" id="library">
           {/* Заголовок секции и кнопка открытия формы. */}
           <div className="section-heading">
-            <h2>Моя библиотека</h2>
+            <h2>{activePage === 'wishlist' ? 'Хочу пройти' : 'Моя библиотека'}</h2>
             {/* Кнопка добавления: клик переводит showForm в true. */}
             <button
               className="add-button"
               type="button"
-              onClick={() => setShowForm(true)}
+              onClick={() => authUser ? setShowForm(true) : setShowAuth(true)}
             >
               + Добавить игру
+            </button>
+            <button type="button" className="add-button" onClick={() => authUser ? setShowSteamImport(true) : setShowAuth(true)}>
+              Импорт из Steam
             </button>
           </div>
         
@@ -272,14 +439,12 @@ function App() {
                 type="search"
                 placeholder="Поиск по названию игры..."
                 value={search}
-                onChange={event => {
-                  setSearch(event.target.value) //Обновляем введённое название
-                  setSelectedRawgGame(null) // Сбрасываем ранее выьранную игру
-                }}
+                onChange={event => setSearch(event.target.value)} // Поиск только по своей библиотеке
                 aria-label="Поиск игр"
               />
 
-              {/* Выпадающий список статусов: выбор изменяет statusFilter. */}
+              {/* Фильтр статуса доступен только в общей библиотеке. */}
+              {activePage === 'library' && (
               <select
                 value={statusFilter}
                 onChange={event => setStatusFilter(event.target.value)}
@@ -290,6 +455,7 @@ function App() {
                 <option value="completed">Пройдено</option>
                 <option value="planned">Хочу пройти</option>
               </select>
+              )}
 
               {/* Выпадающий список платформ: выбор изменяет platformFilter. */}
               <select
@@ -317,7 +483,9 @@ function App() {
             </div>
 
             {/* Условный рендеринг: пустая библиотека, отсутствие совпадений или сетка игр. */}
-            {games.length === 0 ? (
+            {!authUser ? (
+            <div className="empty-library"><h3>Войди, чтобы открыть библиотеку</h3><button className="add-button" onClick={() => setShowAuth(true)}>Войти / Регистрация</button></div>
+          ) : games.length === 0 ? (
             <div className="empty-library">
               <h3>В библиотеке пока нет игр</h3>
               <p>
@@ -325,7 +493,7 @@ function App() {
                 библиотеку из Steam.
               </p>
             </div>
-          ) : filteredGames.length === 0 ? (
+          ) : visibleGames.length === 0 ? (
             <div className="empty-library">
               <h3>Игры не найдены</h3>
               <p>Попробуй изменить поисковый запрос или фильтры.</p>
@@ -333,7 +501,7 @@ function App() {
           ) : (
             <div className="games-grid">
               {/* map создаёт по одному компоненту GameCard на каждую подходящую игру. */}
-              {filteredGames.map(game => (
+              {visibleGames.map(game => (
                 <GameCard
                   key={game.id}
                   game={game}
@@ -345,19 +513,66 @@ function App() {
             </div>
           )}
         </section>
+        )}
+
+        {/* Последние добавленные игры на главной странице */}
+        {activePage === 'home' && (
+          <section className="library">
+            <div className="section-heading">
+              <h2>Недавно добавленные</h2>
+              <button type="button" className="add-button" onClick={() => setActivePage('library')}>
+                Все игры
+              </button>
+            </div>
+            {games.length === 0 ? (
+              <div className="empty-library">
+                <h3>Пока нет игр</h3>
+                <p>Открой библиотеку и добавь первую игру.</p>
+              </div>
+            ) : (
+              <div className="games-grid">
+                {[...games]
+                  .sort((a, b) => b.addedAt.localeCompare(a.addedAt)) // Самые недавно добавленные
+                  .slice(0, 4) // Не более четырёх игр
+                  .map(game => (
+                    <GameCard
+                      key={game.id}
+                      game={game}
+                      onStatusChange={changeGameStatus}
+                      onDelete={deleteGame}
+                      onEdit={setEditingGame}
+                    />
+                  ))}
+              </div>
+            )}
+          </section>
+        )}
       </main>
+
+      {/* Окно входа и регистрации; успешный вход подтверждает только backend. */}
+      {showAuth && <AuthModal onClose={() => setShowAuth(false)} onAuthenticated={user => { setLibraryReady(false); setGames([]); setLibraryError(''); setAuthUser(user); setShowAuth(false); setActivePage('profile') }} />}
+
+      {/* Steam-импорт с выбором всех игр и проверкой дубликатов */}
+      {showSteamImport && authUser && (
+        <SteamImportModal
+          steamId={steamId}
+          existingGames={games}
+          onClose={() => setShowSteamImport(false)}
+          onImported={(items, message) => { setGames(items); window.alert(message) }}
+        />
+      )}
 
       {/* Показываем окно редактирования, если пользователь выбрал игру */}
       {editingGame && (
         <EditGameModal
-          game={editingGame} // Передаём выбранную игру
-          onSave={updateGame} // Передаём функцию сохранения изменений
-          onClose={() => setEditingGame(null)} // Закрываем окно, очищая выбранную игру
+          game={editingGame}
+          onSave={updateGame}
+          onClose={() => setEditingGame(null)}
         />
       )}
 
       {/* Показываем модальное окно только когда showForm равно true. */}
-      {showForm && (
+      {showForm && authUser && (
         <div className="modal-backdrop" onClick={() => setShowForm(false)}>
           {/* Само модальное окно; stopPropagation не даёт клику внутри закрыть его через подложку. */}
           <div
@@ -375,7 +590,9 @@ function App() {
                 type="button"
                 className="close-button"
                 onClick={() => setShowForm(false)}
+                aria-label="Закрыть окно"
               >
+                ×
               </button>
             </div>
 
@@ -387,7 +604,10 @@ function App() {
                 <input
                   required
                   value={title}
-                  onChange={event => setTitle(event.target.value)}
+                  onChange={event => {
+                  setTitle(event.target.value) // Обновляем название в форме добавления
+                  setSelectedRawgGame(null) // Убираем привязку к RAWG после ручного изменения названия
+                }}
                   placeholder="Например, Cyberpunk 2077"
                 />
               </label>
@@ -469,7 +689,7 @@ function App() {
                 </select>
               </label>
 
-              {/* Ручной ввод ссылки на обложку (пока RAWG не подставляет её автоматически). */}
+              {/* Ручной ввод ссылки на обложку, если автоматическая ссылка RAWG не подходит. */}
               <label>
                 Ссылка на обложку (необязательно)
                 <input

@@ -1,3 +1,5 @@
+import { registerAuthRoutes } from './auth.mjs' // Подключаем регистрацию, вход и сессии
+import { registerLibraryRoutes } from './library.mjs' // Подключаем API библиотеки
 import express from 'express'  // Express создаёт HTTP-сервер с маршрутизатором.
 import cors from 'cors'  // CORS разрешает React-сайту с другого порта обращаться к серверу.
 import 'dotenv/config'  // Загружаем настройки из .env в process.env при старте сервера.
@@ -11,7 +13,12 @@ app.use(cors({
     'http://localhost:5173', // Vite через имя localhost.
     'http://127.0.0.1:5173', // Vite через IP loopback.
   ],
+   credentials: true, // Разрешаем передачу сессионных cookies
 }))
+app.use(express.json({ limit: '5mb' })) // Разбираем JSON из форм регистрации и входа
+
+// Регистрируем маршруты для аутентификации.
+registerAuthRoutes(app)
 
 // Проверка работоспособности сервера без обращения к RAWG.
 app.get('/api/health', (req, res) => {
@@ -64,6 +71,8 @@ app.get('/api/games/search', async (req, res) => {
   }
 })
 
+await registerAuthRoutes(app) // Создаём таблицы пользователей и подключаем API авторизации
+await registerLibraryRoutes(app) // Создаём таблицы и подключаем маршруты библиотеки
 // Слушаем только локальный адрес; сервер доступен на компьютере разработчика.
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`Game Manager API: http://127.0.0.1:${PORT}`)

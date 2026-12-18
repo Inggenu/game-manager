@@ -1,0 +1,23 @@
+.statistics-page { display: grid; gap: 24px; } /* Отделяем блоки друг от друга */
+.statistics-intro h2 { margin: 0 0 8px; font-size: 24px; } /* Заголовок раздела */
+.statistics-intro p, .statistics-muted { margin: 0; color: #9da8be; } /* Второстепенный текст */
+.statistics-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; } /* Четыре счётчика */
+.statistics-tile, .statistics-panel { background: #171f30; border: 1px solid #2b354b; border-radius: 16px; padding: 22px; } /* Единый стиль */
+.statistics-tile { display: flex; flex-direction: column; gap: 10px; } /* Подпись над значением */
+.statistics-tile span { color: #a7aec1; font-size: 13px; } /* Подпись счётчика */
+.statistics-tile strong { color: #f5f5f7; font-size: 26px; overflow-wrap: anywhere; } /* Значение счётчика */
+.statistics-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; } /* Две диаграммы рядом */
+.statistics-panel h3 { margin: 0 0 20px; font-size: 18px; } /* Заголовок диаграммы */
+.statistics-bars { display: grid; gap: 18px; } /* Отступы между полосами */
+.statistics-bar-top { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: 14px; } /* Название и число */
+.statistics-track { height: 12px; overflow: hidden; background: #2b354b; border-radius: 999px; } /* Основа полосы */
+.statistics-fill { height: 100%; border-radius: inherit; transition: width 0.2s ease; } /* Заполненная часть */
+.statistics-wide { grid-column: 1 / -1; } /* Топ игр занимает всю ширину */
+.statistics-top-list { list-style: decimal; margin: 0; padding-left: 24px; display: grid; gap: 12px; } /* Нумерованный рейтинг */
+.statistics-top-list li { padding: 8px 0; border-bottom: 1px solid #2b354b; } /* Разделитель игр */
+.statistics-top-list li:last-child { border-bottom: 0; } /* Без линии у последней игры */
+.statistics-top-list li span { display: inline-block; max-width: 70%; overflow-wrap: anywhere; } /* Длинные названия */
+.statistics-top-list li strong { float: right; color: #c4aaff; } /* Часы справа */
+.statistics-empty { text-align: center; } /* Пустое состояние */
+@media (max-width: 1000px) { .statistics-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } } /* Планшеты */
+@media (max-width: 650px) { .statistics-summary, .statistics-layout { grid-template-columns: 1fr; } .statistics-wide { grid-column: auto; } } /* Телефоны */

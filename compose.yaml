@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17-alpine # Образ PostgreSQL 17
+    container_name: game-manager-db # Имя контейнера
+    restart: unless-stopped # Автоматический перезапуск
+    environment:
+      POSTGRES_DB: game_manager # Название базы
+      POSTGRES_USER: game_manager # Пользователь базы
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432" # Доступ только с ноутбука
+    volumes:
+      - postgres_data:/var/lib/postgresql/data # Хранение данных
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U game_manager -d game_manager"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data: # Постоянный том базы данных
